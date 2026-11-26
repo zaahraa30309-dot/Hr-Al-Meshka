@@ -42,10 +42,10 @@ a:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
 <script>
 const $ = id => document.getElementById(id);
 const db = window.supabase.createClient('https://vuhtcwpdxtzsforuvmoe.supabase.co', 'sb_publishable_TizZsNyzWEVVeF_t2gb3cw_yGLPZEq3');
-const PAGES = {home:'الرئيسية',tasks:'المهام',jobs:'الوظائف',leaves:'الإجازات',more:'المزيد',hires:'المعيّنون الجدد',notes:'الملاحظات',log:'سجل النشاط'};
+const PAGES = {home:'الرئيسية',tasks:'المهام',jobs:'الوظائف',leaves:'الإجازات',more:'المزيد',hires:'المعيّنون الجدد',notes:'الملاحظات',log:'سجل النشاط',accounts:'طلبات التسجيل'};
 const TABS = ['home','tasks','jobs','leaves','more'], MORE = ['hires','notes','log'];
 const STATUS = ['جديدة','قيد التنفيذ','منجزة'], JOB = ['مفتوحة','قيد المقابلات','مغلقة'];
-let me = null, people = [], filter = {q:'',owner:'',status:''}, recovering = false;
+let me = null, people = [], filter = {q:'',owner:'',status:''}, recovering = false, admin = false;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const today = () => new Date().toLocaleDateString('en-CA');
 const who = id => people.find(p => p.id === id)?.name || '';
@@ -75,7 +75,7 @@ const EMAIL = ['email','الإيميل','email',1], PASS = ['password','كلمة
 function login(signup) {
   $('title').textContent = signup ? 'حساب جديد' : 'تسجيل الدخول'; $('nav').hidden = true;
   form(signup ? [['name','الاسم','text',1],EMAIL,PASS] : [EMAIL,PASS], {}, async d => {
-    const r = ok(signup ? await db.auth.signUp({email:d.email,password:d.password,options:{data:{name:d.name}}}) : await db.auth.signInWithPassword(d));
+    const r = ok(signup ? await db.auth.signUp({email:d.email,password:d.password,options:{data:{name:d.name},emailRedirectTo:location.origin+location.pathname}}) : await db.auth.signInWithPassword(d));
     if (signup && !r.session) alert('افتحي رسالة التأكيد في بريدك ثم سجّلي الدخول.');
     start();
   }, signup ? 'إنشاء الحساب' : 'دخول');
@@ -102,6 +102,9 @@ async function start() {
     $('view').innerHTML = '<div class="panel">حسابك لم تتم الموافقة عليه بعد.<div class="row"></div></div>';
     extra('تحديث', start); return extra('تسجيل الخروج', logout);
   }
+  admin = (await db.rpc('is_admin')).data === true;
+  if (admin && !MORE.includes('accounts')) MORE.push('accounts');
+  if (!admin && MORE.includes('accounts')) MORE.splice(MORE.indexOf('accounts'), 1);
   render();
 }
 async function logout() { ok(await db.auth.signOut()); location.hash = ''; start(); }
@@ -114,6 +117,7 @@ function render() {
   $('nav').innerHTML = TABS.map(k => `<a href="#${k}" ${k === active ? 'aria-current="page"' : ''}>${PAGES[k]}</a>`).join('');
   if (page === 'tasks') return tasks();
   if (page === 'jobs') return jobs();
+  if (page === 'accounts' && admin) return accounts();
   if (page === 'more') {
     $('view').innerHTML = '<div class="links">' + MORE.map(k => `<a href="#${k}">${PAGES[k]}</a>`).join('') + '</div><div class="row"></div>';
     return extra('تسجيل الخروج', logout);
@@ -177,6 +181,19 @@ ${esc(j.dept)}، ${j.status}
       i.onchange = async () => { const path = `${id}.pdf`; ok(await db.storage.from('jd').upload(path, i.files[0], {upsert:true,contentType:'application/pdf'})); await save('jobs',id,{jd_path:path}); jobs(); }; i.click(); },
     open:async id => { const w = window.open(); const r = await db.storage.from('jd').createSignedUrl(find(id).jd_path, 60); if (r.error) w?.close(); const url = ok(r).signedUrl; if (w) w.location = url; else location.href = url; },
     csv:() => csv('jobs',['الوظيفة','القسم','المطلوب','تم','الحالة','المتطلبات','المعيّنون','أغلقتها','تاريخ الإغلاق','ملاحظات'], all.map(j => [j.title,j.dept,j.needed,hiredCount(j),j.status,j.requirements,j.hired,who(j.closed_by),j.closed_at,j.job_notes.map(n => who(n.author) + ': ' + n.body).join(' | ')]))});
+}
+async function accounts() {
+  const all = ok(await db.rpc('pending_accounts'));
+  if (location.hash !== '#accounts') return;
+  $('view').innerHTML = all.map(a => `<div class="panel item"><b>${esc(a.name)}</b>
+${esc(a.email)}<div class="row">${btn('موافقة','ok:'+a.id,'main')}</div></div>`).join('') || '<p>لا توجد طلبات.</p>';
+  $('view').onclick = async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const a = all.find(x => 'ok:' + x.id === b.dataset.act);
+    if (!confirm('الموافقة على ' + a.email + '؟')) return;
+    ok(await db.rpc('approve_account', {target:a.id}));
+    people = ok(await db.from('profiles').select('*')); accounts();
+  };
 }
 db.auth.onAuthStateChange(e => { if (e === 'PASSWORD_RECOVERY') { recovering = true; setTimeout(newPassword); } });
 window.addEventListener('hashchange', () => { $('view').onclick = null; render(); });
