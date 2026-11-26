@@ -11,7 +11,7 @@
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10171e;--card:#18222c;--text:#e6edf3;--muted:#9fb0bf;--line:#2b3946;--brand:#8cc0e3;--on:#0f2231;--tint:#213545;--warn:#352c12;--warntext:#f3dc99}}
 *{box-sizing:border-box}
 body{margin:0;font-family:Cairo,Tahoma,sans-serif;background:var(--bg);color:var(--text);line-height:1.7}
-header{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 16px 12px;color:var(--brand);font-weight:700;font-size:1.15rem}
+header{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 16px 12px;color:var(--brand);font-weight:700;font-size:1.15rem;display:flex;justify-content:space-between;gap:12px}
 main{max-width:720px;margin:auto;padding:16px 16px calc(100px + env(safe-area-inset-bottom))}
 h1{font-size:1.4rem;margin:0 0 12px}
 .warn{background:var(--warn);color:var(--warntext);border-radius:8px;padding:10px 12px;font-size:.86rem;margin-bottom:16px}
@@ -31,7 +31,7 @@ a:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
 </style>
 </head>
 <body>
-<header>HR Al-Meshka</header>
+<header>HR Al-Meshka<span id="user"></span></header>
 <main>
   <div class="warn">تنبيه: لا تكتبي أرقامًا قومية أو رواتب أو بيانات طبية أو أي بيانات حساسة.</div>
   <h1 id="title"></h1>
@@ -94,9 +94,10 @@ function newPassword() {
 async function start() {
   if (recovering) return newPassword();
   const {data:{session}} = await db.auth.getSession();
-  if (!session) { me = null; return login(); }
+  if (!session) { me = null; $('user').textContent = ''; return login(); }
   people = ok(await db.from('profiles').select('*'));
   me = people.find(p => p.id === session.user.id);
+  $('user').textContent = me?.name || session.user.user_metadata?.name || '';
   if (!me?.approved) {
     $('title').textContent = 'بانتظار الموافقة'; $('nav').hidden = true;
     $('view').innerHTML = '<div class="panel">حسابك لم تتم الموافقة عليه بعد.<div class="row"></div></div>';
@@ -115,8 +116,10 @@ function render() {
   $('title').textContent = PAGES[page]; $('nav').hidden = false;
   const active = MORE.includes(page) ? 'more' : page;
   $('nav').innerHTML = TABS.map(k => `<a href="#${k}" ${k === active ? 'aria-current="page"' : ''}>${PAGES[k]}</a>`).join('');
+  if (page === 'home') return home();
   if (page === 'tasks') return tasks();
   if (page === 'jobs') return jobs();
+  if (page === 'leaves') return leaves();
   if (page === 'accounts' && admin) return accounts();
   if (page === 'more') {
     $('view').innerHTML = '<div class="links">' + MORE.map(k => `<a href="#${k}">${PAGES[k]}</a>`).join('') + '</div><div class="row"></div>';
@@ -181,6 +184,31 @@ ${esc(j.dept)}، ${j.status}
       i.onchange = async () => { const path = `${id}.pdf`; ok(await db.storage.from('jd').upload(path, i.files[0], {upsert:true,contentType:'application/pdf'})); await save('jobs',id,{jd_path:path}); jobs(); }; i.click(); },
     open:async id => { const w = window.open(); const r = await db.storage.from('jd').createSignedUrl(find(id).jd_path, 60); if (r.error) w?.close(); const url = ok(r).signedUrl; if (w) w.location = url; else location.href = url; },
     csv:() => csv('jobs',['الوظيفة','القسم','المطلوب','تم','الحالة','المتطلبات','المعيّنون','أغلقتها','تاريخ الإغلاق','ملاحظات'], all.map(j => [j.title,j.dept,j.needed,hiredCount(j),j.status,j.requirements,j.hired,who(j.closed_by),j.closed_at,j.job_notes.map(n => who(n.author) + ': ' + n.body).join(' | ')]))});
+}
+async function home() {
+  $('view').innerHTML = '';
+  const t = ok(await db.from('tasks').select('*').order('due')), j = ok(await db.from('jobs').select('*'));
+  if (!['','#home'].includes(location.hash)) return;
+  const mine = t.filter(x => x.owner === me.id && x.status !== 'منجزة');
+  const late = mine.filter(x => x.due && x.due < today()).length;
+  $('view').innerHTML = `<div class="links"><a href="#tasks">مهامي المفتوحة: ${mine.length}</a><a href="#tasks">مهامي المتأخرة: ${late}</a><a href="#jobs">الوظائف غير المغلقة: ${j.filter(x => x.status !== 'مغلقة').length}</a></div>` + mine.slice(0,5).map(x => `<div class="panel item"><b>${esc(x.title)}</b>
+التسليم: ${x.due || 'غير محدد'}</div>`).join('');
+}
+async function leaves() {
+  $('view').innerHTML = '';
+  const all = ok(await db.from('leaves').select('*').order('start_date'));
+  if (location.hash !== '#leaves') return;
+  const edit = (l = {name:me.name}) => {
+    form([['name','اسم من في إجازة','text',1],['start_date','من يوم','date',1],['end_date','إلى يوم','date',1],['notes','ملاحظة (من غير أسباب طبية)','area']], l, async d => {
+      if (d.end_date < d.start_date) return alert('تاريخ النهاية قبل البداية.');
+      await save('leaves', l.id, d); leaves();
+    }); extra('إلغاء', leaves);
+  };
+  const item = l => `<div class="panel item"><b>${esc(l.name)}</b>${l.start_date <= today() && l.end_date >= today() ? ' (في إجازة النهارده)' : ''}
+من ${l.start_date} إلى ${l.end_date}${l.notes ? '\n' + esc(l.notes) : ''}${l.author === me.id || admin ? `<div class="row">${btn('تعديل','edit:'+l.id)}${btn('حذف','del:'+l.id)}</div>` : ''}</div>`;
+  const next = all.filter(l => l.end_date >= today()), past = all.filter(l => l.end_date < today()).reverse();
+  $('view').innerHTML = `<div class="row">${btn('تسجيل إجازة','add','main')}</div>` + (next.map(item).join('') || '<p>لا توجد إجازات حالية أو قادمة.</p>') + (past.length ? '<h1>إجازات سابقة</h1>' + past.map(item).join('') : '');
+  actions({add:() => edit(), edit:id => edit(all.find(l => l.id === id)), del:id => remove('leaves',id,leaves)});
 }
 async function accounts() {
   const all = ok(await db.rpc('pending_accounts'));
