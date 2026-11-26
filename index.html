@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>HR Al-Meshka</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f5f7;--card:#fff;--text:#1c2833;--muted:#5d6b78;--line:#dbe1e7;--brand:#17415f;--on:#fff;--tint:#e5eef4;--warn:#fff5dc;--warntext:#6b4e00}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10171e;--card:#18222c;--text:#e6edf3;--muted:#9fb0bf;--line:#2b3946;--brand:#8cc0e3;--on:#0f2231;--tint:#213545;--warn:#352c12;--warntext:#f3dc99}}
+*{box-sizing:border-box}
+body{margin:0;font-family:Cairo,Tahoma,sans-serif;background:var(--bg);color:var(--text);line-height:1.7}
+header{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 16px 12px;color:var(--brand);font-weight:700;font-size:1.15rem}
+main{max-width:720px;margin:auto;padding:16px 16px calc(100px + env(safe-area-inset-bottom))}
+h1{font-size:1.4rem;margin:0 0 12px}
+.warn{background:var(--warn);color:var(--warntext);border-radius:8px;padding:10px 12px;font-size:.86rem;margin-bottom:16px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+.panel p{margin:0;color:var(--muted)}
+.links{display:grid;gap:8px}
+.links a{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;color:var(--text);text-decoration:none;font-weight:600}
+input,select,textarea,button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;max-width:100%}
+form label{display:block;font-weight:600;margin-bottom:8px}form label>*{display:block;width:100%;font-weight:400}
+button{cursor:pointer;font-weight:600}button.main{background:var(--brand);color:var(--on)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.item{margin-bottom:10px;overflow-wrap:anywhere;white-space:pre-line}.item .row,form{white-space:normal}
+nav{position:fixed;bottom:0;inset-inline:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav a{flex:1;text-align:center;text-decoration:none;color:var(--muted);font-size:.82rem;font-weight:600;padding:10px 2px;border-radius:8px}
+nav a[aria-current]{background:var(--brand);color:var(--on)}
+[hidden]{display:none!important}
+a:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+</style>
+</head>
+<body>
+<header>HR Al-Meshka</header>
+<main>
+  <div class="warn">تنبيه: لا تكتبي أرقامًا قومية أو رواتب أو بيانات طبية أو أي بيانات حساسة.</div>
+  <h1 id="title"></h1>
+  <div id="view"></div>
+</main>
+<nav hidden id="nav" aria-label="التنقل الرئيسي"></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = window.supabase.createClient('https://vuhtcwpdxtzsforuvmoe.supabase.co', 'sb_publishable_TizZsNyzWEVVeF_t2gb3cw_yGLPZEq3');
+const PAGES = {home:'الرئيسية',tasks:'المهام',jobs:'الوظائف',leaves:'الإجازات',more:'المزيد',hires:'المعيّنون الجدد',notes:'الملاحظات',log:'سجل النشاط'};
+const TABS = ['home','tasks','jobs','leaves','more'], MORE = ['hires','notes','log'];
+const STATUS = ['جديدة','قيد التنفيذ','منجزة'], JOB = ['مفتوحة','قيد المقابلات','مغلقة'];
+let me = null, people = [], filter = {q:'',owner:'',status:''}, recovering = false;
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const today = () => new Date().toLocaleDateString('en-CA');
+const who = id => people.find(p => p.id === id)?.name || '';
+const ok = r => { if (r.error) { alert('تعذّر التنفيذ: ' + r.error.message); throw r.error; } return r.data; };
+const opts = (list, val) => list.map(o => { const [v,t] = Array.isArray(o) ? o : [o,o]; return `<option value="${esc(v)}" ${v === (val ?? '') ? 'selected' : ''}>${esc(t)}</option>`; }).join('');
+const team = () => people.filter(p => p.approved).map(p => [p.id,p.name]);
+const btn = (text, act, cls='') => `<button type="button" class="${cls}" data-act="${act}">${text}</button>`;
+
+// fields: [name, label, type, required, options]
+function form(fields, row, submit, label='حفظ') {
+  $('view').innerHTML = '<form class="panel">' + fields.map(([n,l,t,req,o]) => {
+    const attr = `name="${n}" ${req ? 'required' : ''}`, v = esc(row[n]);
+    const input = t === 'select' ? `<select ${attr}>${opts(o,row[n])}</select>` : t === 'area' ? `<textarea ${attr} rows="4">${v}</textarea>` : `<input ${attr} type="${t}" value="${v}" ${t === 'password' ? 'minlength="8"' : ''}>`;
+    return `<label>${l}${input}</label>`;
+  }).join('') + `<div class="row"><button class="main">${label}</button></div></form>`;
+  const f = $('view').firstChild;
+  f.onsubmit = async e => {
+    e.preventDefault(); const b = f.querySelector('.main'); b.disabled = true;
+    const data = Object.fromEntries(new FormData(f));
+    for (const k in data) if (data[k] === '') data[k] = null;
+    try { await submit(data); } finally { b.disabled = false; }
+  };
+}
+function extra(text, fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; $('view').querySelector('.row').append(b); }
+
+const EMAIL = ['email','الإيميل','email',1], PASS = ['password','كلمة المرور','password',1];
+function login(signup) {
+  $('title').textContent = signup ? 'حساب جديد' : 'تسجيل الدخول'; $('nav').hidden = true;
+  form(signup ? [['name','الاسم','text',1],EMAIL,PASS] : [EMAIL,PASS], {}, async d => {
+    const r = ok(signup ? await db.auth.signUp({email:d.email,password:d.password,options:{data:{name:d.name}}}) : await db.auth.signInWithPassword(d));
+    if (signup && !r.session) alert('افتحي رسالة التأكيد في بريدك ثم سجّلي الدخول.');
+    start();
+  }, signup ? 'إنشاء الحساب' : 'دخول');
+  extra(signup ? 'لدي حساب' : 'حساب جديد', () => login(!signup));
+  if (!signup) extra('نسيت كلمة المرور', async () => {
+    const email = $('view').querySelector('[name=email]').value;
+    if (!email) return alert('اكتبي الإيميل أولًا.');
+    ok(await db.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname}));
+    alert('إن كان الحساب موجودًا فستصلك رسالة.');
+  });
+}
+function newPassword() {
+  $('title').textContent = 'كلمة مرور جديدة'; $('nav').hidden = true;
+  form([PASS], {}, async d => { ok(await db.auth.updateUser(d)); recovering = false; alert('تم تغيير كلمة المرور.'); start(); });
+}
+async function start() {
+  if (recovering) return newPassword();
+  const {data:{session}} = await db.auth.getSession();
+  if (!session) { me = null; return login(); }
+  people = ok(await db.from('profiles').select('*'));
+  me = people.find(p => p.id === session.user.id);
+  if (!me?.approved) {
+    $('title').textContent = 'بانتظار الموافقة'; $('nav').hidden = true;
+    $('view').innerHTML = '<div class="panel">حسابك لم تتم الموافقة عليه بعد.<div class="row"></div></div>';
+    extra('تحديث', start); return extra('تسجيل الخروج', logout);
+  }
+  render();
+}
+async function logout() { ok(await db.auth.signOut()); location.hash = ''; start(); }
+
+function render() {
+  if (!me?.approved || recovering) return;
+  const key = location.hash.slice(1), page = Object.hasOwn(PAGES,key) ? key : 'home';
+  $('title').textContent = PAGES[page]; $('nav').hidden = false;
+  const active = MORE.includes(page) ? 'more' : page;
+  $('nav').innerHTML = TABS.map(k => `<a href="#${k}" ${k === active ? 'aria-current="page"' : ''}>${PAGES[k]}</a>`).join('');
+  if (page === 'tasks') return tasks();
+  if (page === 'jobs') return jobs();
+  if (page === 'more') {
+    $('view').innerHTML = '<div class="links">' + MORE.map(k => `<a href="#${k}">${PAGES[k]}</a>`).join('') + '</div><div class="row"></div>';
+    return extra('تسجيل الخروج', logout);
+  }
+  $('view').innerHTML = '<div class="panel">هذا القسم يُبنى في مرحلة قادمة.</div>';
+}
+
+function csv(name, head, rows) {
+  const cell = v => { v = String(v ?? ''); if (/^[=+\-@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g,'""')}"`; };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + [head,...rows].map(r => r.map(cell).join(',')).join('\r\n')], {type:'text/csv'}));
+  a.download = `${name}-${today()}.csv`; a.click();
+}
+function actions(map) {
+  $('view').onclick = e => { const b = e.target.closest('[data-act]'); if (!b) return; const [act,id] = b.dataset.act.split(':'); map[act](+id); };
+}
+async function remove(table, id, after) { if (confirm('تأكيد الحذف النهائي؟')) { ok(await db.from(table).delete().eq('id',id)); after(); } }
+async function save(table, id, data) { ok(id ? await db.from(table).update(data).eq('id',id) : await db.from(table).insert(data)); }
+
+async function tasks() {
+  const all = ok(await db.from('tasks').select('*').order('due'));
+  if (location.hash !== '#tasks') return;
+  const edit = (t = {owner:me.id,status:'جديدة',priority:'متوسطة'}) => {
+    form([['title','العنوان','text',1],['description','الوصف','area'],['owner','المسؤولة','select',1,team()],['due','تاريخ التسليم','date'],['priority','الأولوية','select',1,['عالية','متوسطة','منخفضة']],['status','الحالة','select',1,STATUS],['done_at','تاريخ الإنجاز','date'],['notes','ملاحظات','area']], t, async d => {
+      d.done_at = d.status === 'منجزة' ? d.done_at || today() : null;
+      await save('tasks', t.id, d); tasks();
+    }); extra('إلغاء', tasks);
+  };
+  $('view').innerHTML = `<div class="row">${btn('مهمة جديدة','add','main')}${btn('تصدير CSV','csv')}</div><div class="row"><input id="q" placeholder="بحث" value="${esc(filter.q)}"><select id="owner">${opts([['','كل المسؤولات'],...team()],filter.owner)}</select><select id="status">${opts([['','كل الحالات'],...STATUS],filter.status)}</select></div><div id="list"></div>`;
+  const list = () => {
+    const rows = all.filter(t => (!filter.owner || t.owner === filter.owner) && (!filter.status || t.status === filter.status) && [t.title,t.description,t.notes].join(' ').includes(filter.q));
+    const done = team().map(([id,n]) => `${n}: ${all.filter(t => t.owner === id && t.status === 'منجزة').length}`).join('، ');
+    $('list').innerHTML = `<p>المنجز (للتفاصيل صفّي بالمسؤولة وحالة «منجزة»): ${esc(done)}</p>` + (rows.map(t => `<div class="panel item"><b>${esc(t.title)}</b>
+${esc(who(t.owner))}، ${t.status}، أولوية ${t.priority}
+التسليم: ${t.due || 'غير محدد'}${t.status !== 'منجزة' && t.due && t.due < today() ? ' (متأخرة)' : ''}${t.done_at ? '\nأُنجزت: ' + t.done_at : ''}${t.description ? '\n' + esc(t.description) : ''}${t.notes ? '\nملاحظات: ' + esc(t.notes) : ''}<div class="row">${btn('تعديل','edit:'+t.id)}${btn('حذف','del:'+t.id)}</div></div>`).join('') || '<p>لا توجد مهام مطابقة.</p>');
+  };
+  for (const k of ['q','owner','status']) $(k).oninput = e => { filter[k] = e.target.value; list(); };
+  list();
+  actions({add:() => edit(), edit:id => edit(all.find(t => t.id === id)), del:id => remove('tasks',id,tasks),
+    csv:() => csv('tasks',['العنوان','الوصف','المسؤولة','التسليم','الأولوية','الحالة','الإنجاز','ملاحظات'], all.map(t => [t.title,t.description,who(t.owner),t.due,t.priority,t.status,t.done_at,t.notes]))});
+}
+
+const hiredCount = j => (j.hired || '').split('\n').filter(x => x.trim()).length;
+async function jobs() {
+  const all = ok(await db.from('jobs').select('*, job_notes(*)').order('created_at',{ascending:false}));
+  if (location.hash !== '#jobs') return;
+  const find = id => all.find(j => j.id === id);
+  const edit = (j = {needed:1,status:'مفتوحة'}) => {
+    form([['title','اسم الوظيفة','text',1],['dept','القسم','text',1],['needed','العدد المطلوب','number',1],['requirements','متطلبات الوظيفة','area'],['status','الحالة','select',1,JOB],['closed_by','من أغلقها (عند الإغلاق)','select',0,[['','—'],...team()]],['closed_at','تاريخ الإغلاق','date'],['hired','أسماء من تم تعيينهم (اسم في كل سطر)','area']], j, async d => {
+      if (d.status === 'مغلقة' && !(d.closed_by && d.closed_at)) return alert('حدّدي من أغلقها وتاريخ الإغلاق.');
+      await save('jobs', j.id, d); jobs();
+    }); extra('إلغاء', jobs);
+  };
+  $('view').innerHTML = `<div class="row">${btn('وظيفة جديدة','add','main')}${btn('تصدير CSV','csv')}</div>` + (all.map(j => `<div class="panel item"><b>${esc(j.title)}</b>
+${esc(j.dept)}، ${j.status}
+تم ${hiredCount(j)} / المطلوب ${j.needed}${j.requirements ? '\n' + esc(j.requirements) : ''}${j.hired ? '\nتم تعيين:\n' + esc(j.hired) : ''}${j.status === 'مغلقة' ? `\nأغلقتها ${esc(who(j.closed_by))} في ${j.closed_at}` : ''}${j.job_notes.sort((a,b) => a.id - b.id).map(n => `\n• ${new Date(n.created_at).toLocaleDateString('en-CA')} ${esc(who(n.author))}: ${esc(n.body)}`).join('')}<div class="row">${btn('تعديل','edit:'+j.id)}${btn('إضافة ملاحظة','note:'+j.id)}${btn(j.jd_path ? 'تغيير PDF' : 'إرفاق PDF','up:'+j.id)}${j.jd_path ? btn('فتح PDF','open:'+j.id) : ''}${btn('حذف','del:'+j.id)}</div></div>`).join('') || '<p>لا توجد وظائف بعد.</p>');
+  actions({add:() => edit(), edit:id => edit(find(id)),
+    del:id => remove('jobs',id,async () => { if (find(id).jd_path) ok(await db.storage.from('jd').remove([find(id).jd_path])); jobs(); }),
+    note:id => { form([['body','الملاحظة','area',1]], {}, async d => { await save('job_notes',null,{job_id:id,body:d.body}); jobs(); }); extra('إلغاء',jobs); },
+    up:id => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/pdf';
+      i.onchange = async () => { const path = `${id}.pdf`; ok(await db.storage.from('jd').upload(path, i.files[0], {upsert:true,contentType:'application/pdf'})); await save('jobs',id,{jd_path:path}); jobs(); }; i.click(); },
+    open:async id => { const w = window.open(); const r = await db.storage.from('jd').createSignedUrl(find(id).jd_path, 60); if (r.error) w?.close(); const url = ok(r).signedUrl; if (w) w.location = url; else location.href = url; },
+    csv:() => csv('jobs',['الوظيفة','القسم','المطلوب','تم','الحالة','المتطلبات','المعيّنون','أغلقتها','تاريخ الإغلاق','ملاحظات'], all.map(j => [j.title,j.dept,j.needed,hiredCount(j),j.status,j.requirements,j.hired,who(j.closed_by),j.closed_at,j.job_notes.map(n => who(n.author) + ': ' + n.body).join(' | ')]))});
+}
+db.auth.onAuthStateChange(e => { if (e === 'PASSWORD_RECOVERY') { recovering = true; setTimeout(newPassword); } });
+window.addEventListener('hashchange', () => { $('view').onclick = null; render(); });
+start();
+</script>
+</body>
+</html>
